@@ -183,8 +183,11 @@ public class Main {
                     System.out.flush();
                     line.setLength(0);
                     line.append(completed);
+                } else {
+                    // No match or multiple matches → ring the bell
+                    System.out.print("\007");
+                    System.out.flush();
                 }
-                // Multiple or zero matches → ignore TAB (no bell)
                 continue;
             }
 
