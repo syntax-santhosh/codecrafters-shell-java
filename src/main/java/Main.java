@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -33,10 +34,6 @@ public class Main {
         }
     }
 
-    // ------------------------------------------------------------------ //
-    //  Terminal raw-mode helpers                                           //
-    // ------------------------------------------------------------------ //
-
     private static void enableRawMode() {
         try {
             new ProcessBuilder("stty", "-icanon", "-echo", "min", "1")
@@ -55,14 +52,9 @@ public class Main {
         } catch (Exception ignored) {}
     }
 
-    // ------------------------------------------------------------------ //
-    //  main                                                                //
-    // ------------------------------------------------------------------ //
-
     public static void main(String[] args) throws Exception {
         enableRawMode();
-        Runtime.getRuntime().addShutdownHook(
-                new Thread(Main::restoreTerminal));
+        Runtime.getRuntime().addShutdownHook(new Thread(Main::restoreTerminal));
 
         while (true) {
             reapCompletedJobsBeforePrompt();
@@ -72,16 +64,12 @@ public class Main {
 
             String input = readLineWithTabCompletion();
 
-            if (input == null) {
-                break;
-            }
+            if (input == null) break;
 
             String originalCommand = input.trim();
             List<String> commandParts = parseCommandLine(input);
 
-            if (commandParts.isEmpty()) {
-                continue;
-            }
+            if (commandParts.isEmpty()) continue;
 
             String stdoutFile  = null;
             String stderrFile  = null;
@@ -154,12 +142,9 @@ public class Main {
         }
     }
 
-    // ------------------------------------------------------------------ //
-    //  Line editor with TAB completion                                     //
-    // ------------------------------------------------------------------ //
-
     private static String readLineWithTabCompletion() throws IOException {
         StringBuilder line = new StringBuilder();
+        boolean lastWasTab = false;
 
         while (true) {
             int b = System.in.read();
@@ -171,27 +156,44 @@ public class Main {
             if (b == '\n' || b == '\r') {
                 System.out.print("\r\n");
                 System.out.flush();
+                lastWasTab = false;
                 return line.toString();
             }
 
             if (b == '\t') {
                 String completed = attemptCompletion(line.toString());
                 if (completed != null) {
-                    // Rewrite the prompt line with the completed text
                     clearLine(line.length());
                     System.out.print(completed);
                     System.out.flush();
                     line.setLength(0);
                     line.append(completed);
+                    lastWasTab = false;
                 } else {
-                    // No match or multiple matches → ring the bell
-                    System.out.print("\007");
-                    System.out.flush();
+                    List<String> matches = getCompletionMatches(line.toString());
+                    if (matches.isEmpty()) {
+                        System.out.print("\007");
+                        System.out.flush();
+                        lastWasTab = false;
+                    } else if (!lastWasTab) {
+                        System.out.print("\007");
+                        System.out.flush();
+                        lastWasTab = true;
+                    } else {
+                        Collections.sort(matches);
+                        System.out.print("\r\n");
+                        System.out.print(String.join("  ", matches));
+                        System.out.print("\r\n$ ");
+                        System.out.print(line.toString());
+                        System.out.flush();
+                        lastWasTab = false;
+                    }
                 }
                 continue;
             }
 
-            // Backspace: DEL (127) or BS (8)
+            lastWasTab = false;
+
             if (b == 127 || b == 8) {
                 if (line.length() > 0) {
                     line.deleteCharAt(line.length() - 1);
@@ -201,7 +203,6 @@ public class Main {
                 continue;
             }
 
-            // Ctrl-C
             if (b == 3) {
                 System.out.print("^C\r\n");
                 System.out.flush();
@@ -209,7 +210,6 @@ public class Main {
                 return "";
             }
 
-            // Ctrl-D on non-empty line: ignore; on empty line: EOF
             if (b == 4) {
                 return line.length() == 0 ? null : line.toString();
             }
@@ -220,7 +220,6 @@ public class Main {
         }
     }
 
-    /** Erase `len` characters to the left of the cursor (without touching the "$ " prompt). */
     private static void clearLine(int len) {
         for (int i = 0; i < len; i++) System.out.print("\b");
         for (int i = 0; i < len; i++) System.out.print(" ");
@@ -228,25 +227,15 @@ public class Main {
         System.out.flush();
     }
 
-    /**
-     * Returns the completed string (no trailing newline, includes trailing space)
-     * when exactly one match exists, otherwise null.
-     */
-    private static String attemptCompletion(String currentLine) {
-        // Only complete the command name (first token — no space typed yet)
-        if (currentLine.contains(" ")) return null;
-
+    private static List<String> getCompletionMatches(String currentLine) {
+        if (currentLine.contains(" ") || currentLine.isEmpty()) return new ArrayList<>();
         String prefix = currentLine;
-        if (prefix.isEmpty()) return null;
-
         List<String> matches = new ArrayList<>();
 
-        // Builtins
         for (String builtin : BUILTINS) {
             if (builtin.startsWith(prefix)) matches.add(builtin);
         }
 
-        // Executables on PATH
         String pathEnv = System.getenv("PATH");
         if (pathEnv != null && !pathEnv.isEmpty()) {
             for (String dir : pathEnv.split(File.pathSeparator)) {
@@ -262,13 +251,13 @@ public class Main {
                 }
             }
         }
-
-        return matches.size() == 1 ? matches.get(0) + " " : null;
+        return matches;
     }
 
-    // ------------------------------------------------------------------ //
-    //  Pipeline helpers                                                    //
-    // ------------------------------------------------------------------ //
+    private static String attemptCompletion(String currentLine) {
+        List<String> matches = getCompletionMatches(currentLine);
+        return matches.size() == 1 ? matches.get(0) + " " : null;
+    }
 
     private static void runPipeline(
             List<String> tokens,
@@ -424,10 +413,6 @@ public class Main {
         return "";
     }
 
-    // ------------------------------------------------------------------ //
-    //  Command parsing                                                     //
-    // ------------------------------------------------------------------ //
-
     private static List<String> parseCommandLine(String input) {
         List<String> args = new ArrayList<>();
         StringBuilder cur  = new StringBuilder();
@@ -462,10 +447,6 @@ public class Main {
         if (started) args.add(cur.toString());
         return args;
     }
-
-    // ------------------------------------------------------------------ //
-    //  Builtin handlers                                                    //
-    // ------------------------------------------------------------------ //
 
     private static void handleEcho(List<String> parts, String out, boolean app) throws IOException {
         String text = parts.size() > 1 ? String.join(" ", parts.subList(1, parts.size())) : "";
@@ -565,10 +546,6 @@ public class Main {
         return cmd.replaceFirst("\\s*&\\s*$", "");
     }
 
-    // ------------------------------------------------------------------ //
-    //  cd / type / isBuiltin / findExecutable                             //
-    // ------------------------------------------------------------------ //
-
     private static void changeDirectory(String dir, String errFile, boolean app) throws IOException {
         Path nd;
         if (dir.equals("~")) {
@@ -607,10 +584,6 @@ public class Main {
         return null;
     }
 
-    // ------------------------------------------------------------------ //
-    //  I/O helpers                                                         //
-    // ------------------------------------------------------------------ //
-
     private static Path resolvePath(String name) {
         Path p = Paths.get(name);
         return p.isAbsolute() ? p.normalize() : currentDirectory.resolve(p).normalize();
@@ -646,10 +619,6 @@ public class Main {
                 append ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING,
                 StandardOpenOption.WRITE);
     }
-
-    // ------------------------------------------------------------------ //
-    //  External command                                                    //
-    // ------------------------------------------------------------------ //
 
     private static void runExternalCommand(
             List<String> parts,
