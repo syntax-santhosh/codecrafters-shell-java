@@ -254,9 +254,46 @@ public class Main {
         return matches;
     }
 
+    /**
+     * Returns the text to replace the current line with, or null if no
+     * progress can be made (caller should fall back to bell / listing
+     * matches).
+     *
+     * - No matches: null (caller bells).
+     * - Exactly one match: that match plus a trailing space.
+     * - Multiple matches: if they share a common prefix longer than what's
+     *   already typed, advance to that common prefix (no trailing space,
+     *   since it's still ambiguous). If the common prefix doesn't extend
+     *   past what's typed, return null (caller bells / lists on double-tab).
+     */
     private static String attemptCompletion(String currentLine) {
         List<String> matches = getCompletionMatches(currentLine);
-        return matches.size() == 1 ? matches.get(0) + " " : null;
+        if (matches.isEmpty()) return null;
+
+        if (matches.size() == 1) {
+            return matches.get(0) + " ";
+        }
+
+        String lcp = longestCommonPrefix(matches);
+        if (lcp.length() > currentLine.length()) {
+            return lcp;
+        }
+
+        return null;
+    }
+
+    private static String longestCommonPrefix(List<String> strs) {
+        if (strs.isEmpty()) return "";
+        String prefix = strs.get(0);
+        for (int i = 1; i < strs.size(); i++) {
+            String s = strs.get(i);
+            int j = 0;
+            int max = Math.min(prefix.length(), s.length());
+            while (j < max && prefix.charAt(j) == s.charAt(j)) j++;
+            prefix = prefix.substring(0, j);
+            if (prefix.isEmpty()) break;
+        }
+        return prefix;
     }
 
     private static void runPipeline(
